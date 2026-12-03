@@ -119,7 +119,7 @@ jobs:
           modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
           name: ${{ steps.prep.outputs.pack_name }} ${{ steps.prep.outputs.version }}
           version: ${{ steps.prep.outputs.version }}
-          version-type: release
+          version-type: beta
           changelog-file: changelog.md
           loaders: fabric
           game-versions: ${{ steps.prep.outputs.mc_version }}
@@ -134,7 +134,7 @@ jobs:
           PROJECT_ID: ${{ steps.prep.outputs.project_id }}
         run: |
           python3 - << 'EOF'
-          import os, json, urllib.request, urllib.parse
+          import os, json, urllib.request, urllib.error
 
           with open("changelog.md") as f:
               changelog = f.read()
@@ -147,13 +147,21 @@ jobs:
           if len(content) > 1990:
               content = content[:1985] + "..."
 
-          webhook_url = f"{os.environ['DISCORD_WEBHOOK']}?thread_name={urllib.parse.quote(title)}"
-          data = json.dumps({"content": content}).encode("utf-8")
+          webhook_url = os.environ["DISCORD_WEBHOOK"].strip()
+          payload = {
+              "content": content,
+              "thread_name": title
+          }
+          data = json.dumps(payload).encode("utf-8")
 
           req = urllib.request.Request(
               webhook_url,
               data=data,
               headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
           )
-          urllib.request.urlopen(req)
+          try:
+              urllib.request.urlopen(req)
+          except urllib.error.HTTPError as e:
+              print("Discord Error:", e.code, e.read().decode("utf-8"))
+              raise
           EOF
