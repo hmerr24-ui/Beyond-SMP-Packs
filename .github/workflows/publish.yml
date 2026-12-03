@@ -1,0 +1,126 @@
+name: Auto-Publish Modpacks to Modrinth
+
+on:
+  push:
+    paths:
+      - 'essential/*.mrpack'
+      - 'enhanced/*.mrpack'
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Detect changed pack and build changelog
+        id: prep
+        run: |
+          CHANGED_FILE=$(git diff --name-only HEAD~1 HEAD | grep -E '^(essential|enhanced)/.*\.mrpack$' | head -n 1)
+          if [ -z "$CHANGED_FILE" ]; then
+            echo "No .mrpack file changed."
+            exit 0
+          fi
+
+          FOLDER=$(echo "$CHANGED_FILE" | cut -d'/' -f1)
+          if [ "$FOLDER" = "essential" ]; then
+            PROJECT_ID="3cPMEFls"
+            PACK_NAME="Beyond SMP - Essential"
+          else
+            PROJECT_ID="Sr3T4kPq"
+            PACK_NAME="Beyond SMP - Enhanced"
+          fi
+
+          mkdir -p new_pack old_pack
+          unzip -q "$CHANGED_FILE" -d new_pack
+
+          VERSION=$(jq -r '.versionId' new_pack/modrinth.index.json)
+          MC_VERSION=$(jq -r '.dependencies.minecraft' new_pack/modrinth.index.json)
+
+          jq -r '.files[].path' new_pack/modrinth.index.json | sed 's|^mods/||' | sort > new_mods.txt
+
+          OLD_FILE=$(git ls-tree -r --name-only HEAD~1 | grep -E "^${FOLDER}/.*\.mrpack$" | head -n 1 || true)
+          if [ -n "$OLD_FILE" ]; then
+            git show "HEAD~1:$OLD_FILE" > old_pack.mrpack
+            unzip -q old_pack.mrpack -d old_pack
+            jq -r '.files[].path' old_pack/modrinth.index.json | sed 's|^mods/||' | sort > old_mods.txt
+          else
+            touch old_mods.txt
+          fi
+
+          export PACK_NAME
+          export VERSION
+
+          python3 - << 'EOF' > changelog.md
+          import re, os
+
+          def parse_mod(filename):
+              base = re.sub(r'\.jar$', '', filename)
+              match = re.match(r'^([a-zA-Z0-9_\- ]+?)[-_](?:v?\d|\+|mc|fabric|quilt|neoforge|forge).*$', base, re.IGNORECASE)
+              name = match.group(1).replace('-', ' ').replace('_', ' ').strip() if match else base
+              return name.lower(), name, base
+
+          old_mods = {}
+          if os.path.exists("old_mods.txt"):
+              with open("old_mods.txt") as f:
+                  for line in f:
+                      if line.strip():
+                          key, name, full = parse_mod(line.strip())
+                          old_mods[key] = (name, full)
+
+          new_mods = {}
+          with open("new_mods.txt") as f:
+              for line in f:
+                  if line.strip():
+                      key, name, full = parse_mod(line.strip())
+                      new_mods[key] = (name, full)
+
+          added = [new_mods[k][1] for k in sorted(new_mods) if k not in old_mods]
+          deleted = [old_mods[k][1] for k in sorted(old_mods) if k not in new_mods]
+          updated = [f"{new_mods[k][0]} (`{old_mods[k][1]}` → `{new_mods[k][1]}`)" for k in sorted(new_mods) if k in old_mods and old_mods[k][1] != new_mods[k][1]]
+
+          pack_name = os.environ["PACK_NAME"]
+          version = os.environ["VERSION"]
+
+          print(f"# {pack_name} Update {version}\n")
+          if added:
+              print("### Added Mod(s)")
+              for m in added:
+                  print(f"- {m}")
+              print()
+          if updated:
+              print("### Updated Mod(s)")
+              for m in updated:
+                  print(f"- {m}")
+              print()
+          if deleted:
+              print("### Deleted Mod(s)")
+              for m in deleted:
+                  print(f"- {m}")
+              print()
+          EOF
+
+          echo "project_id=$PROJECT_ID" >> $GITHUB_OUTPUT
+          echo "pack_name=$PACK_NAME" >> $GITHUB_OUTPUT
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "mc_version=$MC_VERSION" >> $GITHUB_OUTPUT
+          echo "file_path=$CHANGED_FILE" >> $GITHUB_OUTPUT
+
+      - name: Upload to Modrinth
+        if: steps.prep.outputs.project_id != ''
+        uses: Kir-Antipov/mc-publish@v3.3
+        with:
+          modrinth-id: ${{ steps.prep.outputs.project_id }}
+          modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
+          name: ${{ steps.prep.outputs.pack_name }} ${{ steps.prep.outputs.version }}
+          version: ${{ steps.prep.outputs.version }}
+          version-type: release
+          changelog-file: changelog.md
+          loaders: fabric
+          game-versions: ${{ steps.prep.outputs.mc_version }}
+          files: ${{ steps.prep.outputs.file_path }}
