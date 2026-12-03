@@ -124,3 +124,35 @@ jobs:
           loaders: fabric
           game-versions: ${{ steps.prep.outputs.mc_version }}
           files: ${{ steps.prep.outputs.file_path }}
+
+      - name: Post Changelog to Discord Forum
+        if: steps.prep.outputs.project_id != ''
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          PACK_NAME: ${{ steps.prep.outputs.pack_name }}
+          VERSION: ${{ steps.prep.outputs.version }}
+          PROJECT_ID: ${{ steps.prep.outputs.project_id }}
+        run: |
+          python3 - << 'EOF'
+          import os, json, urllib.request, urllib.parse
+
+          with open("changelog.md") as f:
+              changelog = f.read()
+
+          title = f"{os.environ['PACK_NAME']} Update {os.environ['VERSION']}"
+          modrinth_url = f"https://modrinth.com{os.environ['PROJECT_ID']}/version/{os.environ['VERSION']}"
+          content = f"{changelog}\n🔗 **Download on Modrinth:** {modrinth_url}"
+
+          if len(content) > 1990:
+              content = content[:1985] + "..."
+
+          webhook_url = f"{os.environ['DISCORD_WEBHOOK']}?thread_name={urllib.parse.quote(title)}"
+          data = json.dumps({"content": content}).encode("utf-8")
+
+          req = urllib.request.Request(
+              webhook_url,
+              data=data,
+              headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
+          )
+          urllib.request.urlopen(req)
+          EOF
