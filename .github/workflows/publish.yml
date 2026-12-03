@@ -141,7 +141,8 @@ jobs:
 
           title = f"{os.environ['PACK_NAME']} Update {os.environ['VERSION']}"
           modrinth_url = f"https://modrinth.com{os.environ['PROJECT_ID']}/version/{os.environ['VERSION']}"
-          content = f"{changelog}\n🔗 **Download on Modrinth:** {modrinth_url}"
+          role_ping = "<@&1513235596280074280>"
+          content = f"{role_ping}\n{changelog}\n🔗 **Download on Modrinth:** {modrinth_url}"
 
           if len(content) > 1990:
               content = content[:1985] + "..."
