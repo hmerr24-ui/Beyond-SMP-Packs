@@ -36,11 +36,24 @@ jobs:
             PACK_NAME="Beyond SMP - Enhanced"
           fi
 
+          COMMIT_MSG=$(git log -1 --pretty=%B)
+          if echo "$COMMIT_MSG" | grep -qi "optional"; then
+            IS_OPTIONAL="true"
+          else
+            IS_OPTIONAL="false"
+          fi
+
           mkdir -p new_pack old_pack
           unzip -q "$CHANGED_FILE" -d new_pack
 
           VERSION=$(jq -r '.versionId' new_pack/modrinth.index.json)
           MC_VERSION=$(jq -r '.dependencies.minecraft' new_pack/modrinth.index.json)
+
+          if [ "$IS_OPTIONAL" = "true" ]; then
+            FULL_TITLE="$PACK_NAME Optional Update $VERSION"
+          else
+            FULL_TITLE="$PACK_NAME Update $VERSION"
+          fi
 
           jq -r '.files[].path' new_pack/modrinth.index.json | sed 's|^mods/||' | sort > new_mods.txt
 
@@ -53,8 +66,8 @@ jobs:
             touch old_mods.txt
           fi
 
-          export PACK_NAME
-          export VERSION
+          export FULL_TITLE
+          export IS_OPTIONAL
 
           python3 - << 'EOF' > changelog.md
           import re, os
@@ -84,10 +97,12 @@ jobs:
           deleted = [old_mods[k][1] for k in sorted(old_mods) if k not in new_mods]
           updated = [f"{new_mods[k][0]} (`{old_mods[k][1]}` → `{new_mods[k][1]}`)" for k in sorted(new_mods) if k in old_mods and old_mods[k][1] != new_mods[k][1]]
 
-          pack_name = os.environ["PACK_NAME"]
-          version = os.environ["VERSION"]
+          full_title = os.environ["FULL_TITLE"]
+          is_optional = os.environ["IS_OPTIONAL"] == "true"
 
-          print(f"# {pack_name} Update {version}\n")
+          print(f"# {full_title}\n")
+          if is_optional:
+              print("> ⚠️ **Optional Update:** This update is completely optional—you can still join the server without updating!\n")
           if added:
               print("### Added Mod(s)")
               for m in added:
@@ -106,7 +121,7 @@ jobs:
           EOF
 
           echo "project_id=$PROJECT_ID" >> $GITHUB_OUTPUT
-          echo "pack_name=$PACK_NAME" >> $GITHUB_OUTPUT
+          echo "full_title=$FULL_TITLE" >> $GITHUB_OUTPUT
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "mc_version=$MC_VERSION" >> $GITHUB_OUTPUT
           echo "file_path=$CHANGED_FILE" >> $GITHUB_OUTPUT
@@ -117,7 +132,7 @@ jobs:
         with:
           modrinth-id: ${{ steps.prep.outputs.project_id }}
           modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
-          name: ${{ steps.prep.outputs.pack_name }} ${{ steps.prep.outputs.version }}
+          name: ${{ steps.prep.outputs.full_title }}
           version: ${{ steps.prep.outputs.version }}
           version-type: beta
           changelog-file: changelog.md
@@ -129,7 +144,7 @@ jobs:
         if: steps.prep.outputs.project_id != ''
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
-          PACK_NAME: ${{ steps.prep.outputs.pack_name }}
+          FULL_TITLE: ${{ steps.prep.outputs.full_title }}
           VERSION: ${{ steps.prep.outputs.version }}
           PROJECT_ID: ${{ steps.prep.outputs.project_id }}
         run: |
@@ -139,7 +154,7 @@ jobs:
           with open("changelog.md") as f:
               changelog = f.read()
 
-          title = f"{os.environ['PACK_NAME']} Update {os.environ['VERSION']}"
+          title = os.environ["FULL_TITLE"]
           modrinth_url = f"https://modrinth.com{os.environ['PROJECT_ID']}/version/{os.environ['VERSION']}"
           role_ping = "<@&1513235596280074280>"
           content = f"{role_ping}\n{changelog}\n🔗 **Download on Modrinth:** {modrinth_url}"
